@@ -65,6 +65,13 @@ TEST_CASE("Decoding validation") {
       REQUIRE(cobs_decode(enc.data(), enc.size(), dec, sizeof(dec), &dec_len, &consumed) ==
               COBS_RET_ERR_BAD_PAYLOAD);
     }
+    // Rejected before either bound is consulted; these used to be EXHAUSTED.
+    byte_vec_t enc{ 0x00, 0x11 };
+    REQUIRE(cobs_decode(enc.data(), enc.size(), dec, sizeof(dec), &dec_len, &consumed) ==
+            COBS_RET_ERR_BAD_PAYLOAD);
+    enc = { 0x00, 0x11, 0x00 };
+    REQUIRE(cobs_decode(enc.data(), enc.size(), dec, 0, &dec_len, &consumed) ==
+            COBS_RET_ERR_BAD_PAYLOAD);
     REQUIRE(consumed == kUnwritten);
   }
 

@@ -183,7 +183,7 @@ cobs_ret_t cobs_decode_tinyframe(void* buf, size_t const len) {
   while ((cur < len) && ((ofs = src[cur]) != COBS_FRAME_DELIMITER)) {
     src[cur] = 0;
     // A 0xFF block implies no zero, so anywhere but last it would leave the payload a
-    // byte short of the layout, and src[cur] = 0 above would invent a zero.
+    // byte short of the layout, and zeroing the next code byte would invent a zero.
     if ((cur + ofs > len) || ((ofs == 0xFF) && (cur + ofs != len - 1))) {
       return COBS_RET_ERR_BAD_PAYLOAD;
     }

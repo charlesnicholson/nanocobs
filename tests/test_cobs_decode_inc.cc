@@ -348,6 +348,127 @@ TEST_CASE("cobs_decode_inc: zero code byte is rejected at every split") {
   }
 }
 
+namespace {
+
+enum class verdict { complete, bad_payload, incomplete };
+
+struct outcome {
+  verdict v;
+  byte_vec_t dec;
+  size_t consumed;
+};
+
+outcome decode_whole(byte_vec_t const& enc, size_t cap) {
+  byte_vec_t dec(std::max(cap, size_t{ 1 }));
+  size_t dec_len{ 0u }, consumed{ 0u };
+  cobs_ret_t const r{
+    cobs_decode(enc.data(), enc.size(), dec.data(), cap, &dec_len, &consumed)
+  };
+  if (r == COBS_RET_ERR_BAD_PAYLOAD) {
+    return { verdict::bad_payload, {}, 0 };
+  }
+  if (r == COBS_RET_ERR_EXHAUSTED) {
+    return { verdict::incomplete, {}, 0 };
+  }
+  REQUIRE(r == COBS_RET_SUCCESS);
+  dec.resize(dec_len);
+  return { verdict::complete, dec, consumed };
+}
+
+// |first| source bytes, then |chunk| at a time; output |dchunk| at a time up to |cap|.
+outcome decode_split(
+    byte_vec_t const& enc, size_t cap, size_t first, size_t chunk, size_t dchunk) {
+  cobs_decode_inc_ctx_t ctx;
+  REQUIRE(cobs_decode_inc_begin(&ctx) == COBS_RET_SUCCESS);
+  byte_vec_t dec(std::max(cap, size_t{ 1 }));
+  size_t ci{ 0 }, di{ 0 };
+  for (;;) {
+    cobs_decode_inc_args_t const args{
+      .enc_src = enc.data() + ci,
+      .dec_dst = dec.data() + di,
+      .enc_src_max = std::min(ci ? chunk : first, enc.size() - ci),
+      .dec_dst_max = std::min(dchunk, cap - di),
+    };
+    size_t e{ 0u }, w{ 0u };
+    bool done{ false };
+    cobs_ret_t const r{ cobs_decode_inc(&ctx, &args, &e, &w, &done) };
+    if (r == COBS_RET_ERR_BAD_PAYLOAD) {
+      return { verdict::bad_payload, {}, 0 };
+    }
+    REQUIRE(r == COBS_RET_SUCCESS);
+    ci += e;
+    di += w;
+    if (done) {
+      dec.resize(di);
+      return { verdict::complete, dec, ci + 1 };  // + 1: inc stops on the delimiter
+    }
+    if (!e && !w) {  // out of source or out of room
+      return { verdict::incomplete, {}, 0 };
+    }
+  }
+}
+
+}  // namespace
+
+// GitHub #84 was one instance of a class: an answer that depends on where the input is
+// split. Valid frames around the 0xFF block boundary, and corruptions of them, must get
+// the same answer from cobs_decode as from cobs_decode_inc under any chunking.
+TEST_CASE("cobs_decode_inc: chunking never changes the answer") {
+  std::vector<byte_vec_t> payloads{ byte_vec_t(255, 0x11), byte_vec_t(508, 0xAA) };
+  payloads.push_back(byte_vec_t(254, 0x11));
+  payloads.back().insert(payloads.back().end(), { 0x00, 0x22, 0x22, 0x22 });
+  payloads.push_back(byte_vec_t(255, 0x11));
+  payloads.back().front() = 0x00;
+  payloads.back().back() = 0x00;
+  payloads.push_back(byte_vec_t(300));
+  for (size_t i{ 0 }; i < payloads.back().size(); ++i) {
+    payloads.back()[i] = (i % 37) ? static_cast<byte_t>(1 + (i % 251)) : byte_t{ 0 };
+  }
+
+  std::vector<byte_vec_t> frames;
+  for (auto const& p : payloads) {
+    byte_vec_t const enc{ do_encode(p) };
+    frames.push_back(enc);
+    size_t const n{ enc.size() };
+    size_t const positions[]{ 0, 1, 2, 253, 254, 255, 256, n / 2, n - 2, n - 1 };
+    byte_t const values[]{ 0x00, 0x01, 0xFE, 0xFF };
+    for (size_t pos : positions) {
+      for (byte_t val : values) {
+        if ((pos < n) && (enc[pos] != val)) {
+          frames.push_back(enc);
+          frames.back()[pos] = val;
+        }
+      }
+    }
+  }
+
+  for (size_t f{ 0 }; f < frames.size(); ++f) {
+    byte_vec_t const& enc{ frames[f] };
+    size_t const n{ enc.size() };
+    for (size_t cap : { n, n / 2 }) {
+      outcome const want{ decode_whole(enc, cap) };
+      auto check = [&](outcome const& got) {
+        REQUIRE(got.v == want.v);
+        REQUIRE(got.dec == want.dec);
+        REQUIRE(got.consumed == want.consumed);
+      };
+      CAPTURE(f);
+      CAPTURE(cap);
+      for (size_t split{ 1 }; split <= n; ++split) {
+        CAPTURE(split);
+        check(decode_split(enc, cap, split, n, cap));
+      }
+      for (size_t chunk : { size_t{ 1 }, size_t{ 2 }, size_t{ 7 }, size_t{ 255 } }) {
+        for (size_t dchunk : { size_t{ 1 }, size_t{ 5 }, cap }) {
+          CAPTURE(chunk);
+          CAPTURE(dchunk);
+          check(decode_split(enc, cap, chunk, chunk, std::max(dchunk, size_t{ 1 })));
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("cobs_decode_inc: output buffer pressure") {
   // Encode a payload, then decode with a tiny output buffer to force
   // many incremental calls with partial output progress.
