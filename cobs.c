@@ -150,8 +150,10 @@ cobs_ret_t cobs_encode_tinyframe(void* buf, size_t len) {
 #endif
     while (cur < len - 1) {
       if (src[cur] == COBS_FRAME_DELIMITER) {
+        // 255 would be code 0xFF, which carries no implied zero: this zero would
+        // need a code byte of its own, and there's no room in place to insert one.
         size_t const zofs = cur - patch;
-        if (zofs > 255) {
+        if (zofs > 254) {
           return COBS_RET_ERR_BAD_PAYLOAD;
         }
         src[patch] = (cobs_byte_t)zofs;
@@ -180,7 +182,9 @@ cobs_ret_t cobs_decode_tinyframe(void* buf, size_t const len) {
   size_t ofs, cur = 0;
   while ((cur < len) && ((ofs = src[cur]) != COBS_FRAME_DELIMITER)) {
     src[cur] = 0;
-    if (cur + ofs > len) {
+    // A 0xFF block implies no zero, so anywhere but last it would leave the payload a
+    // byte short of the layout, and zeroing the next code byte would invent a zero.
+    if ((cur + ofs > len) || ((ofs == 0xFF) && (cur + ofs != len - 1))) {
       return COBS_RET_ERR_BAD_PAYLOAD;
     }
     size_t i = 1;
@@ -585,7 +589,13 @@ cobs_ret_t cobs_decode_inc(cobs_decode_inc_ctx_t* ctx,
   while (src_idx < src_max) {
     switch (state) {
       case COBS_DECODE_READ_CODE: {
+        // FINISH_RUN ends the frame on any later zero, so a zero here is the frame's
+        // first byte. Let through, block - 1 would wrap, and ctx->block keeps only 8
+        // bits of it, so whether a split frame is accepted would depend on the split.
         block = code = src_b[src_idx++];
+        if (!code) {
+          return COBS_RET_ERR_BAD_PAYLOAD;
+        }
         state = COBS_DECODE_RUN;
       } break;
 
@@ -625,8 +635,6 @@ cobs_ret_t cobs_decode_inc(cobs_decode_inc_ctx_t* ctx,
       case COBS_DECODE_RUN: {
 #if COBS_SWAR_WORD_BITS != 8
         if (block > COBS_SWAR_NU) {  // zero-dense payloads never clear this
-          // block - 1u deliberately wraps on a malformed 0x00 code byte, exactly
-          // as the byte loop's "while (block - 1)" does; the bounds clamp it.
           size_t n = COBS_MIN((size_t)(block - 1u),
                               COBS_MIN(src_max - src_idx, dst_max - dst_idx));
           if (n >= COBS_SWAR_N) {

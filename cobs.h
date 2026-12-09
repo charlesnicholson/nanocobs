@@ -36,17 +36,25 @@ enum {
 // COBS_ENCODE_MAX
 //
 // Returns the maximum possible size in bytes of the buffer required to encode a buffer of
-// length |dec_len|. Cannot fail. Defined as macro/constexpr to facilitate compile-time
-// sizing of buffers.
+// length |DECODED_LEN|. Defined as macro/constexpr to facilitate compile-time sizing of
+// buffers.
+//
+// The arithmetic is unchecked size_t. |DECODED_LEN| must be less than
+// SIZE_MAX / 255 * 254 (65278 for a 16-bit size_t), or the result wraps to a bound that
+// is too small. No real buffer comes near that, but check lengths from untrusted sources
+// before sizing an allocation with this.
 #ifdef __cplusplus
 inline constexpr size_t COBS_ENCODE_MAX(size_t DECODED_LEN) {
   return 1 + DECODED_LEN + ((DECODED_LEN + 253) / 254) + (DECODED_LEN == 0);
 }
 #else
 // In C, DECODED_LEN is evaluated multiple times; don't call with mutating expressions!
-// e.g. Don't do "COBS_ENCODE_MAX(i++)".
-#define COBS_ENCODE_MAX(DECODED_LEN) \
-  (1 + (DECODED_LEN) + (((DECODED_LEN) + 253) / 254) + ((DECODED_LEN) == 0))
+// e.g. Don't do "COBS_ENCODE_MAX(i++)". 0 * SIZE_MAX is a size_t zero: adding it does
+// the arithmetic in size_t, as the C++ overload does, so an int argument can't overflow
+// as signed. Unlike a cast, it keeps the macro usable in #if.
+#define COBS_ENCODE_MAX(DECODED_LEN)                                      \
+  (1u + (0 * SIZE_MAX + (DECODED_LEN)) +                                  \
+   ((0 * SIZE_MAX + (DECODED_LEN) + 253u) / 254u) + ((DECODED_LEN) == 0))
 #endif
 
 // cobs_encode_tinyframe
@@ -63,8 +71,10 @@ inline constexpr size_t COBS_ENCODE_MAX(size_t DECODED_LEN) {
 //
 // If |len| is less than or equal to COBS_TINYFRAME_SAFE_BUFFER_SIZE, the contents of |buf|
 // will never cause encoding to fail. If |len| is larger than
-// COBS_TINYFRAME_SAFE_BUFFER_SIZE, encoding can possibly fail with
-// COBS_RET_ERR_BAD_PAYLOAD if there are more than 254 bytes between zeros.
+// COBS_TINYFRAME_SAFE_BUFFER_SIZE, encoding fails with COBS_RET_ERR_BAD_PAYLOAD if a run
+// of 254 or more nonzero bytes is followed by a zero, or if the payload ends in more than
+// 254 nonzero bytes. Both need a code byte inserted, which an in-place layout has no room
+// for.
 //
 // If the function returns COBS_RET_ERR_BAD_PAYLOAD, the contents of |buf| are left
 // indeterminate and must not be relied on to be fully encoded or decoded.
@@ -86,6 +96,11 @@ cobs_ret_t cobs_encode_tinyframe(void* buf, size_t len);
 // with COBS_RET_ERR_BAD_PAYLOAD. If the buffer starts with a 0 byte, or ends in a nonzero
 // byte, the function will fail with COBS_RET_ERR_BAD_PAYLOAD.
 //
+// A 0xFF code byte anywhere but the last block is valid COBS, but each one costs a byte:
+// the frame decodes to fewer than |len| - 2 bytes, which an in-place layout can't
+// express. cobs_encode_tinyframe never produces one, and this function fails such frames
+// with COBS_RET_ERR_BAD_PAYLOAD; decode them with cobs_decode instead.
+//
 // If the function returns COBS_RET_ERR_BAD_PAYLOAD, the contents of |buf| are left
 // indeterminate and must not be relied on to be fully encoded or decoded.
 cobs_ret_t cobs_decode_tinyframe(void* buf, size_t len);
@@ -103,17 +118,13 @@ cobs_ret_t cobs_decode_tinyframe(void* buf, size_t len);
 // If |enc| or |out_dec| or |out_dec_len| are null, or if |enc_len| is less than 2, the
 // function will fail with COBS_RET_ERR_BAD_ARG.
 //
-// If a code byte points across a 0 byte inside its own block, the frame is malformed and
-// the function will fail with COBS_RET_ERR_BAD_PAYLOAD.
+// If the frame starts with a 0 byte, or a code byte points across a 0 byte inside its own
+// block, the frame is malformed and the function will fail with COBS_RET_ERR_BAD_PAYLOAD.
 //
 // If the decoding exceeds |dec_max| bytes, or the input runs out before a delimiter is
 // found, the function will fail with COBS_RET_ERR_EXHAUSTED. Because decoding stops at
 // the first delimiter, what follows one is never examined: a buffer that ends in a
 // nonzero byte is fine so long as a delimiter appeared earlier.
-//
-// A frame starting with a 0 byte is malformed, but no check is spent on it: the block
-// length wraps and the two bounds above clamp it, so it surfaces as whichever of
-// BAD_PAYLOAD or EXHAUSTED those bounds reach first.
 cobs_ret_t cobs_decode(void const* enc,
                        size_t enc_len,
                        void* out_dec,

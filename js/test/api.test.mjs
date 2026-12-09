@@ -77,14 +77,13 @@ test('try* forms return negated cobs_ret_t instead of throwing', () => {
   assert.ok(cobs.tryEncodeInto(u8(1, 2, 3), new Uint8Array(8)) > 0);
 });
 
-test('a leading 0x00 is decided by the bounds, exactly as cobs.c decides it', () => {
-  // cobs.c has no zero test on the code byte: "while (block - 1)" wraps, so a frame
-  // starting with 0x00 reads as an unbounded block, and whichever bound it reaches
-  // first picks the error. Same frame, two destinations, two answers -- both pinned
-  // because the package must report what the C reports, wart included.
+test('a leading 0x00 is BAD_PAYLOAD whatever the bounds', () => {
+  // cobs.c used to let a 0x00 code wrap into an unbounded block, so the bound it
+  // reached first picked the error: -2 here, -3 with one byte of room. It now
+  // rejects the code byte itself (GitHub #84).
   const frame = u8(0x00, 0x09, 0x00, 0x00);
-  assert.equal(cobs.tryDecodeInto(frame, new Uint8Array(2)), -2);  // hits the zero
-  assert.equal(cobs.tryDecodeInto(frame, new Uint8Array(1)), -3);  // fills dst first
+  assert.equal(cobs.tryDecodeInto(frame, new Uint8Array(2)), -2);
+  assert.equal(cobs.tryDecodeInto(frame, new Uint8Array(1)), -2);
 });
 
 test('encodeInto with a one-byte destination is BAD_ARG, not EXHAUSTED', () => {

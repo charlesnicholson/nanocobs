@@ -59,8 +59,8 @@ for (const shape of SHAPES) {
   for (const n of SIZES) CORPUS.push({ shape, n, payload: makeShape(shape, n, 0xB0B0) });
 }
 
-// Frames that are wrong in every way the decoder distinguishes, including the two
-// leading-0x00 cases whose answer depends on which bound is hit first.
+// Frames that are wrong in every way the decoder distinguishes, including leading-0x00
+// frames, which are BAD_PAYLOAD before either bound is consulted.
 const MALFORMED = [
   [], [0x00], [0x01], [0x09, 0x09], [0x02, 0x01], [0x03, 0x00],
   [0x05, 0x01, 0x00, 0x00, 0x01, 0x00], [0x04, 0x01, 0x00, 0x03, 0x00],

@@ -53,11 +53,10 @@ export function refDecodeInto(frame, out) {
   let si = 0, di = 0;
 
   while (si < m) {
-    // cobs.c reads the code byte with no zero test: a 0x00 code makes the "block - 1"
-    // below wrap, so it reads as an unbounded block and the bounds -- not a special
-    // case -- decide between BAD_PAYLOAD and EXHAUSTED. Rejecting it here would model
-    // a check cobs.c does not have, and would disagree whenever out is tight.
+    // Only ever the first byte: the delimiter test below ends the frame on any later
+    // zero. cobs.c rejects it before touching either bound.
     const code = frame[si++];
+    if (code === 0) return { ret: RET.BAD_PAYLOAD };
 
     let block = code;
     while (((block - 1) >>> 0) !== 0) {                 // cobs.c: while (block - 1)

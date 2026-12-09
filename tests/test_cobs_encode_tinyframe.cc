@@ -48,6 +48,25 @@ TEST_CASE("Inplace encoding validation") {
     buf.push_back(CSV);
     REQUIRE(cobs_encode_vec(buf) == COBS_RET_ERR_BAD_PAYLOAD);
   }
+
+  // GitHub #83: this used to encode to FF [254 x 11] 01 00, which standard COBS
+  // decodes as 254 bytes, dropping the trailing zero.
+  SUBCASE("Zero after a run of 254 bytes") {
+    byte_vec_t buf{ CSV };
+    buf.insert(std::end(buf), 254, 0x11);
+    buf.push_back(0x00);
+    buf.push_back(CSV);
+    REQUIRE(buf.size() == 257);
+    REQUIRE(cobs_encode_vec(buf) == COBS_RET_ERR_BAD_PAYLOAD);
+  }
+
+  SUBCASE("Zero after a non-initial run of 254 bytes") {
+    byte_vec_t buf{ CSV, 0x00 };
+    buf.insert(std::end(buf), 254, 0x11);
+    buf.push_back(0x00);
+    buf.push_back(CSV);
+    REQUIRE(cobs_encode_vec(buf) == COBS_RET_ERR_BAD_PAYLOAD);
+  }
 }
 
 TEST_CASE("Inplace encoding") {
@@ -121,24 +140,60 @@ TEST_CASE("Inplace encoding") {
     REQUIRE(buf == expected);
   }
 
-  SUBCASE("Unsafe payload with 254B jumps") {
+  SUBCASE("Unsafe payload with longest jumps") {
+    // 253 nonzero bytes is the longest run a zero can follow; only the final run
+    // can reach 254.
     byte_vec_t buf{ CSV };
-    buf.insert(std::end(buf), 254, 0x01);
+    buf.insert(std::end(buf), 253, 0x01);
     buf.push_back(0x00);
-    buf.insert(std::end(buf), 254, 0x01);
+    buf.insert(std::end(buf), 253, 0x01);
     buf.push_back(0x00);
     buf.insert(std::end(buf), 254, 0x01);
     buf.push_back(CSV);
     REQUIRE(cobs_encode_vec(buf) == COBS_RET_SUCCESS);
 
-    byte_vec_t expected{ 0xFF };
-    expected.insert(std::end(expected), 254, 0x01);
-    expected.push_back(0xFF);
-    expected.insert(std::end(expected), 254, 0x01);
+    byte_vec_t expected{ 0xFE };
+    expected.insert(std::end(expected), 253, 0x01);
+    expected.push_back(0xFE);
+    expected.insert(std::end(expected), 253, 0x01);
     expected.push_back(0xFF);
     expected.insert(std::end(expected), 254, 0x01);
     expected.push_back(0x00);
     REQUIRE(buf == expected);
+  }
+}
+
+// Tinyframe encoding must succeed exactly when standard COBS fits in len bytes,
+// and then produce the same bytes. Runs straddling 254 on either side of a zero.
+TEST_CASE("Inplace encoding matches cobs_encode beyond the safe size") {
+  for (size_t head{ 250 }; head <= 256; ++head) {
+    for (size_t tail : { size_t{ 0 }, size_t{ 1 }, size_t{ 253 }, size_t{ 254 },
+                         size_t{ 255 } }) {
+      CAPTURE(head);
+      CAPTURE(tail);
+      byte_vec_t payload(head, 0x11);
+      payload.push_back(0x00);
+      payload.insert(std::end(payload), tail, 0x22);
+
+      byte_vec_t external(COBS_ENCODE_MAX(payload.size()));
+      size_t external_len{ 0u };
+      REQUIRE(cobs_encode(payload.data(),
+                          payload.size(),
+                          external.data(),
+                          external.size(),
+                          &external_len) == COBS_RET_SUCCESS);
+      external.resize(external_len);
+
+      byte_vec_t buf{ CSV };
+      buf.insert(std::end(buf), std::begin(payload), std::end(payload));
+      buf.push_back(CSV);
+      bool const fits{ external.size() == buf.size() };
+      cobs_ret_t const r{ cobs_encode_vec(buf) };
+      REQUIRE(r == (fits ? COBS_RET_SUCCESS : COBS_RET_ERR_BAD_PAYLOAD));
+      if (fits) {
+        REQUIRE(buf == external);
+      }
+    }
   }
 }
 

@@ -215,7 +215,29 @@ TEST_CASE("Tinyframe decode: safe buffer no zeros") {
   REQUIRE(buf == expected);
 }
 
-TEST_CASE("Tinyframe decode: unsafe payload with 254-byte jumps") {
+TEST_CASE("Tinyframe decode: unsafe payload with long jumps") {
+  SUBCASE("Longest runs a zero can follow, then a final 0xFF block") {
+    byte_vec_t buf{ 0xFE };
+    buf.insert(buf.end(), 253, 0x01);
+    buf.push_back(0xFE);
+    buf.insert(buf.end(), 253, 0x01);
+    buf.push_back(0xFF);
+    buf.insert(buf.end(), 254, 0x01);
+    buf.push_back(0x00);
+    REQUIRE(cobs_decode_vec(buf) == COBS_RET_SUCCESS);
+
+    byte_vec_t expected{ CSV };
+    expected.insert(expected.end(), 253, 0x01);
+    expected.push_back(0x00);
+    expected.insert(expected.end(), 253, 0x01);
+    expected.push_back(0x00);
+    expected.insert(expected.end(), 254, 0x01);
+    expected.push_back(CSV);
+    REQUIRE(buf == expected);
+  }
+
+  // A non-final 0xFF block implies no zero, so the payload is one byte shorter
+  // than the in-place layout. Decoding used to invent a zero to fill the gap.
   SUBCASE("Three 0xFF code blocks") {
     byte_vec_t buf{ 0xFF };
     buf.insert(buf.end(), 254, 0x01);
@@ -224,16 +246,17 @@ TEST_CASE("Tinyframe decode: unsafe payload with 254-byte jumps") {
     buf.push_back(0xFF);
     buf.insert(buf.end(), 254, 0x01);
     buf.push_back(0x00);
-    REQUIRE(cobs_decode_vec(buf) == COBS_RET_SUCCESS);
+    REQUIRE(cobs_decode_vec(buf) == COBS_RET_ERR_BAD_PAYLOAD);
+  }
 
-    byte_vec_t expected{ CSV };
-    expected.insert(expected.end(), 254, 0x01);
-    expected.push_back(0x00);
-    expected.insert(expected.end(), 254, 0x01);
-    expected.push_back(0x00);
-    expected.insert(expected.end(), 254, 0x01);
-    expected.push_back(CSV);
-    REQUIRE(buf == expected);
+  // GitHub #83: the old tinyframe encoding of [254 x 11, 00], which is really the
+  // standard encoding of [254 x 11].
+  SUBCASE("0xFF block followed by an empty block") {
+    byte_vec_t buf{ 0xFF };
+    buf.insert(buf.end(), 254, 0x11);
+    buf.push_back(0x01);
+    buf.push_back(0x00);
+    REQUIRE(cobs_decode_vec(buf) == COBS_RET_ERR_BAD_PAYLOAD);
   }
 
   SUBCASE("One 0xFF code block") {
@@ -256,14 +279,36 @@ TEST_CASE("Tinyframe decode: unsafe payload with 254-byte jumps") {
     buf.push_back(0xAA);
     buf.push_back(0xBB);
     buf.push_back(0x00);
-    REQUIRE(cobs_decode_vec(buf) == COBS_RET_SUCCESS);
+    REQUIRE(cobs_decode_vec(buf) == COBS_RET_ERR_BAD_PAYLOAD);
+  }
+}
 
-    REQUIRE(buf.front() == CSV);
-    REQUIRE(buf.back() == CSV);
-    // After the 0xFF block: implicit zero, then 0xAA, 0xBB
-    REQUIRE(buf[255] == 0x00);
-    REQUIRE(buf[256] == 0xAA);
-    REQUIRE(buf[257] == 0xBB);
+// Tinyframe decoding of a standard COBS frame must succeed exactly when the frame
+// is two bytes longer than its payload, and then agree with cobs_decode.
+TEST_CASE("Tinyframe decode: matches cobs_decode beyond the safe size") {
+  for (size_t head{ 250 }; head <= 256; ++head) {
+    for (size_t tail : { size_t{ 0 }, size_t{ 1 }, size_t{ 253 }, size_t{ 254 },
+                         size_t{ 255 } }) {
+      CAPTURE(head);
+      CAPTURE(tail);
+      byte_vec_t payload(head, 0x11);
+      payload.push_back(0x00);
+      payload.insert(payload.end(), tail, 0x22);
+
+      byte_vec_t buf(COBS_ENCODE_MAX(payload.size()));
+      size_t buf_len{ 0u };
+      REQUIRE(cobs_encode(
+                  payload.data(), payload.size(), buf.data(), buf.size(), &buf_len) ==
+              COBS_RET_SUCCESS);
+      buf.resize(buf_len);
+
+      bool const fits{ buf.size() == payload.size() + 2 };
+      cobs_ret_t const want{ fits ? COBS_RET_SUCCESS : COBS_RET_ERR_BAD_PAYLOAD };
+      REQUIRE(cobs_decode_vec(buf) == want);
+      if (fits) {
+        REQUIRE(byte_vec_t(buf.begin() + 1, buf.end() - 1) == payload);
+      }
+    }
   }
 }
 

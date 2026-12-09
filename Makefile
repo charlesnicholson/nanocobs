@@ -58,6 +58,10 @@ endif
 
 ifdef COBS_SANITIZER
 SAN := -fsanitize=$(COBS_SANITIZER) -fsanitize-ignorelist=sanitize-ignorelist.txt
+# UBSan prints and carries on by default, which leaves the exit code, and CI, green.
+ifeq ($(COBS_SANITIZER),undefined)
+SAN += -fno-sanitize-recover=undefined
+endif
 CPPFLAGS += $(SAN)
 LDFLAGS += $(SAN)
 endif
