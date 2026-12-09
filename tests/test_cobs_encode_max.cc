@@ -2,6 +2,8 @@
 #include "cobs_encode_max_c.h"
 #include "doctest_wrapper.h"
 
+#include <climits>
+
 enum { WORKS_AT_COMPILE_TIME = COBS_ENCODE_MAX(123) };
 
 TEST_CASE("COBS_ENCODE_MAX") {
@@ -72,6 +74,22 @@ TEST_CASE("COBS_ENCODE_MAX") {
     for (size_t n{ 0 }; n <= 4096; ++n) {
       REQUIRE(COBS_ENCODE_MAX(n) == cobs_encode_max_c(n));
     }
+  }
+
+  // GitHub #82: the documented limit. Everything below it fits; at it, the sum wraps.
+  SUBCASE("Largest input whose bound fits in size_t") {
+    constexpr size_t limit{ SIZE_MAX / 255 * 254 };
+    static_assert(COBS_ENCODE_MAX(limit - 1) == SIZE_MAX);
+    REQUIRE(cobs_encode_max_c(limit - 1) == SIZE_MAX);
+    REQUIRE(COBS_ENCODE_MAX(limit) < limit);
+    REQUIRE(cobs_encode_max_c(limit) < limit);
+  }
+
+  // GitHub #82: an int argument is converted before the + 253, not overflowed.
+  SUBCASE("C macro with an int argument") {
+    REQUIRE(cobs_encode_max_c_int(0) == 2);
+    REQUIRE(cobs_encode_max_c_int(254) == 256);
+    REQUIRE(cobs_encode_max_c_int(INT_MAX) == COBS_ENCODE_MAX(size_t{ INT_MAX }));
   }
 
   SUBCASE("Large values") {

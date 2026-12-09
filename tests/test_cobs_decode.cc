@@ -60,6 +60,14 @@ TEST_CASE("Decoding validation") {
     REQUIRE(consumed == kUnwritten);
   }
 
+  SUBCASE("Invalid payload: zero code byte") {
+    for (byte_vec_t enc : { byte_vec_t{ 0, 0 }, byte_vec_t{ 0, 0x11, 0 } }) {
+      REQUIRE(cobs_decode(enc.data(), enc.size(), dec, sizeof(dec), &dec_len, &consumed) ==
+              COBS_RET_ERR_BAD_PAYLOAD);
+    }
+    REQUIRE(consumed == kUnwritten);
+  }
+
   SUBCASE("Invalid payload: code byte jumps over internal zeroes") {
     byte_vec_t enc{ 5, 1, 0, 0, 1, 0 };
     REQUIRE(cobs_decode(enc.data(), enc.size(), dec, sizeof(dec), &dec_len, &consumed) ==

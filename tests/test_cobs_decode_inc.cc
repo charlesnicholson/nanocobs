@@ -302,6 +302,50 @@ TEST_CASE("cobs_decode_inc: bad payload detection") {
     REQUIRE(cobs_decode_inc(&ctx, &args, &enc_len, &dec_len, &done) ==
             COBS_RET_ERR_BAD_PAYLOAD);
   }
+
+  SUBCASE("zero code byte, alone") {
+    REQUIRE(cobs_decode_inc_begin(&ctx) == COBS_RET_SUCCESS);
+    byte_t enc[] = { 0x00 };
+    cobs_decode_inc_args_t args{ .enc_src = enc,
+                                 .dec_dst = dec,
+                                 .enc_src_max = sizeof(enc),
+                                 .dec_dst_max = sizeof(dec) };
+    REQUIRE(cobs_decode_inc(&ctx, &args, &enc_len, &dec_len, &done) ==
+            COBS_RET_ERR_BAD_PAYLOAD);
+  }
+}
+
+// GitHub #84: [00 11 | 11 x 254, 00] used to be rejected whole but accepted split
+// after the first two bytes. The zero code wrapped the run length, and the 8-bit
+// ctx->block saved at the split held a different wrapped count, 255, which the next
+// 254 bytes then ran out exactly onto the trailing zero.
+TEST_CASE("cobs_decode_inc: zero code byte is rejected at every split") {
+  byte_vec_t enc(257, 0x11);
+  enc.front() = 0x00;
+  enc.back() = 0x00;
+
+  {
+    byte_vec_t dec(300);
+    size_t dec_len{ 0u };
+    REQUIRE(cobs_decode(
+                enc.data(), enc.size(), dec.data(), dec.size(), &dec_len, nullptr) ==
+            COBS_RET_ERR_BAD_PAYLOAD);
+  }
+
+  for (size_t split{ 1 }; split < enc.size(); ++split) {
+    CAPTURE(split);
+    cobs_decode_inc_ctx_t ctx;
+    REQUIRE(cobs_decode_inc_begin(&ctx) == COBS_RET_SUCCESS);
+    byte_vec_t dec(300);
+    cobs_decode_inc_args_t const args{ .enc_src = enc.data(),
+                                       .dec_dst = dec.data(),
+                                       .enc_src_max = split,
+                                       .dec_dst_max = dec.size() };
+    size_t enc_len{ 0u }, dec_len{ 0u };
+    bool done{ false };
+    REQUIRE(cobs_decode_inc(&ctx, &args, &enc_len, &dec_len, &done) ==
+            COBS_RET_ERR_BAD_PAYLOAD);
+  }
 }
 
 TEST_CASE("cobs_decode_inc: output buffer pressure") {
