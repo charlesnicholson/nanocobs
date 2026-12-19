@@ -2,11 +2,12 @@
 -- drives them, so none of it needs a system-wide install.
 
 -- @envy schema "1"
--- @envy version "0.4.13"
--- @envy sha256sums "adfce8b9ef78e4fe5d59728f4175fadc4b20820fc4517bed030b34f394ed1bf3"
+-- @envy version "0.9.1"
+-- @envy sha256sums "1d02da4d793c1e0da1acd19dff75123d6ae107f8b7872f0e2453d72dee0eca27"
 -- @envy bin "bin"
 -- @envy cache-local "build/envy-cache"
 -- @envy deploy "true"
+-- @envy platforms "all"
 -- @envy root "true"
 
 BUNDLES = {

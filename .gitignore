@@ -39,6 +39,7 @@ js/node_modules
 
 # Executables
 *.exe
+!bin/*.exe
 *.out
 *.app
 *.i*86

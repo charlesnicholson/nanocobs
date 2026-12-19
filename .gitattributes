@@ -1,0 +1,2 @@
+# envy's Windows product shims: one native binary, byte for byte.
+bin/*.exe binary
