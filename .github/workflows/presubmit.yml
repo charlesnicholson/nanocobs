@@ -212,7 +212,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             --no-install-recommends qemu-system-arm qemu-system-misc
       - name: Toolchains
-        run: ./bin/envy sync
+        run: ./bin/envy install
       - name: Differential probe
         run: ./bin/python3 tests/qemu/run.py ${{ matrix.probe.args }}
 
@@ -238,7 +238,7 @@ jobs:
           path: build/envy-cache
           key: envy-${{ runner.os }}-${{ hashFiles('envy.lua', 'envy/*.lua') }}
       - name: Toolchains
-        run: ./bin/envy sync
+        run: ./bin/envy install
       - name: Test
         run: make js-test
       # Catches a packaging mistake on the PR rather than on tag day.
@@ -262,7 +262,7 @@ jobs:
           path: build/envy-cache
           key: envy-${{ runner.os }}-${{ hashFiles('envy.lua', 'envy/*.lua') }}
       - name: Toolchains
-        run: ./bin/envy sync
+        run: ./bin/envy install
       - name: Assemble
         run: make js-package
       - uses: actions/upload-artifact@v7
@@ -422,7 +422,7 @@ jobs:
 
       # The wasm is a build artifact, so the package is compiled from cobs.c here.
       - name: Toolchains
-        run: ./bin/envy sync
+        run: ./bin/envy install
 
       # Stamps the tag into cobs.h, zips it up with cobs.c, and composes the notes.
       # Run it locally to see exactly what a tag would ship.
